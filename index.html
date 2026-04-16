@@ -1,0 +1,170 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat Privado</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        .chat-bg { background-image: url('https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png'); }
+    </style>
+</head>
+<body class="bg-slate-900 h-screen flex items-center justify-center font-sans">
+
+    <div id="auth-screen" class="bg-white p-8 rounded-2xl shadow-2xl w-full max-w-md">
+        <h2 class="text-2xl font-bold text-slate-800 mb-6 text-center">Acceso al Chat</h2>
+        <div class="space-y-4">
+            <input type="email" id="email" placeholder="Correo electrónico" class="w-full p-3 border rounded-lg focus:ring-2 focus:ring-teal-500 outline-none">
+            <input type="password" id="password" placeholder="Contraseña" class="w-full p-3 border rounded-lg focus:ring-2 focus:ring-teal-500 outline-none">
+            <div class="flex gap-2">
+                <button onclick="handleAuth('login')" class="flex-1 bg-teal-600 text-white p-3 rounded-lg font-bold hover:bg-teal-700 transition">Entrar</button>
+                <button onclick="handleAuth('signup')" class="flex-1 bg-slate-200 text-slate-700 p-3 rounded-lg font-bold hover:bg-slate-300 transition">Registrarse</button>
+            </div>
+            <p id="auth-error" class="text-red-500 text-xs text-center hidden"></p>
+        </div>
+    </div>
+
+    <div id="chat-screen" class="hidden w-full h-screen max-w-4xl flex flex-col bg-slate-100 shadow-2xl md:h-[90vh] md:rounded-2xl overflow-hidden">
+        
+        <header class="bg-[#075e54] text-white p-4 flex justify-between items-center">
+            <div class="flex flex-col">
+                <h1 id="room-display" class="font-bold text-lg">Sala: General</h1>
+                <p id="user-display" class="text-xs opacity-80 font-mono"></p>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="changeRoom()" class="text-xs bg-[#128c7e] px-3 py-1 rounded hover:bg-[#1b9e8e]">Cambiar Sala</button>
+                <button onclick="logout()" class="text-xs bg-red-800 px-3 py-1 rounded hover:bg-red-700">Salir</button>
+            </div>
+        </header>
+
+        <main id="chat-window" class="flex-1 overflow-y-auto p-4 space-y-3 chat-bg bg-repeat">
+        </main>
+
+        <footer class="bg-[#f0f0f0] p-3 flex items-center gap-2">
+            <input type="text" id="msg-input" placeholder="Escribe un mensaje" 
+                   class="flex-1 p-2 rounded-full border-none focus:outline-none px-4 shadow-sm">
+            <button onclick="enviarMensaje()" class="bg-[#00a884] text-white p-3 rounded-full hover:bg-[#06cf9c] transition">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M1.101 21.757L23.8 12.028 1.101 2.3l.011 7.912 13.623 1.816-13.623 1.817-.011 7.912z"></path></svg>
+            </button>
+        </footer>
+    </div>
+
+    <script>
+        const SB_URL = 'https://oxgroudjolsyonukiymw.supabase.co';
+        const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im94Z3JvdWRqb2xzeW9udWtpeW13Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYzNTcxOTgsImV4cCI6MjA5MTkzMzE5OH0.XW8qlWq-RELu0CUDZP87XmRIBFUua62D4tiJ69PWsLo';
+        const supabaseClient = supabase.createClient(SB_URL, SB_KEY);
+
+        let currentUser = null;
+        let currentRoom = "general";
+        let channel = null;
+
+        async function handleAuth(type) {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            const errorEl = document.getElementById('auth-error');
+            errorEl.classList.add('hidden');
+            
+            const { data, error } = (type === 'login') 
+                ? await supabaseClient.auth.signInWithPassword({ email, password })
+                : await supabaseClient.auth.signUp({ email, password });
+
+            if (error) {
+                errorEl.innerText = error.message;
+                errorEl.classList.remove('hidden');
+            } else {
+                currentUser = data.user;
+                initChat();
+            }
+        }
+
+        async function logout() {
+            await supabaseClient.auth.signOut();
+            window.location.reload();
+        }
+
+        function initChat() {
+            document.getElementById('auth-screen').classList.add('hidden');
+            document.getElementById('chat-screen').classList.remove('hidden');
+            document.getElementById('user-display').innerText = currentUser.email;
+            cargarHistorial();
+            suscribirRealtime();
+        }
+
+        function changeRoom() {
+            const newRoom = prompt("Nombre de la sala privada:", currentRoom);
+            if (newRoom && newRoom !== currentRoom) {
+                currentRoom = newRoom.toLowerCase().trim();
+                document.getElementById('room-display').innerText = `Sala: ${currentRoom}`;
+                document.getElementById('chat-window').innerHTML = '';
+                cargarHistorial();
+                suscribirRealtime();
+            }
+        }
+
+        async function cargarHistorial() {
+            const { data, error } = await supabaseClient
+                .from('mensajes')
+                .select('*')
+                .eq('sala', currentRoom)
+                .order('created_at', { ascending: true });
+
+            if (data) {
+                data.forEach(m => dibujarMensaje(m.usuario, m.texto, m.usuario === currentUser.email));
+            }
+        }
+
+        function suscribirRealtime() {
+            if (channel) supabaseClient.removeChannel(channel);
+
+            channel = supabaseClient
+                .channel(`room:${currentRoom}`)
+                .on('postgres_changes', { 
+                    event: 'INSERT', 
+                    schema: 'public', 
+                    table: 'mensajes',
+                    filter: `sala=eq.${currentRoom}`
+                }, payload => {
+                    if (payload.new.usuario !== currentUser.email) {
+                        dibujarMensaje(payload.new.usuario, payload.new.texto, false);
+                    }
+                })
+                .subscribe();
+        }
+
+        async function enviarMensaje() {
+            const input = document.getElementById('msg-input');
+            const texto = input.value.trim();
+            if (!texto) return;
+
+            dibujarMensaje(currentUser.email, texto, true);
+            input.value = '';
+
+            await supabaseClient.from('mensajes').insert([{ 
+                usuario: currentUser.email, 
+                texto: texto,
+                sala: currentRoom
+            }]);
+        }
+
+        function dibujarMensaje(user, text, isMe) {
+            const container = document.getElementById('chat-window');
+            const div = document.createElement('div');
+            div.className = `flex ${isMe ? 'justify-end' : 'justify-start'}`;
+            div.innerHTML = `
+                <div class="${isMe ? 'bg-[#dcf8c6]' : 'bg-white'} p-2 rounded-lg shadow-sm max-w-[80%] border">
+                    <p class="text-[9px] font-bold ${isMe ? 'text-teal-700' : 'text-blue-600'} mb-1">${user}</p>
+                    <p class="text-sm text-slate-800">${text}</p>
+                </div>
+            `;
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        document.getElementById('msg-input').addEventListener('keypress', e => e.key === 'Enter' && enviarMensaje());
+    </script>
+</body>
+</html>
+
+
